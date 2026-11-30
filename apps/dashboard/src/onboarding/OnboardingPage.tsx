@@ -44,19 +44,19 @@ import {
   type SkillEntry,
   type SkillInput,
 } from './onboardingApi';
-import ResumeManager from './ResumeManager';
+import ResumeAutofillStep from './ResumeAutofillStep';
 
 type StepId = 'personal' | 'education' | 'experience' | 'projects' | 'skills' | 'preferences' | 'resume' | 'review';
 type PersistedStep = Exclude<StepId, 'review'>;
 
 const steps: Array<{ id: StepId; title: string; detail: string }> = [
+  { id: 'resume', title: 'Autofill with Resume', detail: 'Upload CV to autofill' },
   { id: 'personal', title: 'Personal details', detail: 'Contact & links' },
   { id: 'education', title: 'Education', detail: 'Degrees & schools' },
   { id: 'experience', title: 'Experience', detail: 'Work & internships' },
   { id: 'projects', title: 'Projects', detail: 'Portfolio builds' },
   { id: 'skills', title: 'Skills', detail: 'Technical stack' },
   { id: 'preferences', title: 'Job preferences', detail: 'Roles & locations' },
-  { id: 'resume', title: 'Resume', detail: 'Upload & extract' },
   { id: 'review', title: 'Review & finish', detail: 'Verify profile' },
 ];
 
@@ -142,11 +142,11 @@ export function OnboardingPage({
   const location = useLocation();
   const { theme, toggleTheme } = useTheme();
   const isManageMode = mode === 'manage';
-  const visibleSteps = isManageMode ? steps.slice(0, 6) : steps;
+  const visibleSteps = isManageMode ? steps.filter((item) => item.id !== 'resume' && item.id !== 'review') : steps;
   const routeStep = location.pathname.split('/')[2] ?? '';
 
   const [data, setData] = useState<OnboardingData | null>(null);
-  const [step, setStep] = useState<StepId>('personal');
+  const [step, setStep] = useState<StepId>(isManageMode ? 'personal' : 'resume');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [completing, setCompleting] = useState(false);
@@ -200,7 +200,7 @@ export function OnboardingPage({
         githubUrl: payload.profile.githubUrl ?? '',
       });
 
-      const savedStep = payload.profile.onboardingCurrentStep;
+      const savedStep: PersistedStep = payload.profile.onboardingStatus === 'not_started' ? 'resume' : payload.profile.onboardingCurrentStep;
       if (!isManageMode && steps.some((item) => item.id === savedStep)) {
         const pathStep = location.pathname.split('/')[2] ?? '';
         if (pathStep && steps.some((item) => item.id === pathStep)) {
@@ -251,6 +251,36 @@ export function OnboardingPage({
   async function refreshData() {
     const latest = await onboardingApi.get();
     setData(latest);
+  }
+
+  async function handleResumeAutofilled(summaryMessage: string) {
+    const latest = await onboardingApi.get();
+    setData(latest);
+    setPersonal({
+      displayName: latest.user.displayName ?? user.displayName,
+      phone: latest.profile.phone ?? '',
+      locationCity: latest.profile.locationCity ?? '',
+      locationCountry: latest.profile.locationCountry ?? '',
+      headline: latest.profile.headline ?? '',
+      currentTitle: latest.profile.currentTitle ?? '',
+      portfolioUrl: latest.profile.portfolioUrl ?? '',
+      linkedinUrl: latest.profile.linkedinUrl ?? '',
+      githubUrl: latest.profile.githubUrl ?? '',
+    });
+    if (latest.preferences) {
+      setPreferences({
+        minimumSalary: latest.preferences.minimumSalary === null ? '' : String(latest.preferences.minimumSalary),
+        maximumSalary: latest.preferences.maximumSalary === null ? '' : String(latest.preferences.maximumSalary),
+        salaryCurrency: latest.preferences.salaryCurrency ?? 'INR',
+        salaryPeriod: latest.preferences.salaryPeriod ?? 'monthly',
+        paidPreference: latest.preferences.paidPreference,
+        workArrangement: latest.preferences.workArrangement,
+        willingToRelocate: latest.preferences.willingToRelocate,
+      });
+    }
+    setRoles(latest.preferredRoles.map((role) => ({ title: role.title, category: role.category ?? '', seniority: role.seniority })));
+    setLocations(latest.preferredLocations.map((loc) => ({ city: loc.city ?? '', region: loc.region ?? '', country: loc.country })));
+    setNotice(summaryMessage);
   }
 
   async function savePersonal(showToast = false) {
@@ -323,7 +353,7 @@ export function OnboardingPage({
       if (step === 'personal' && movingForward) await savePersonal();
       if (step === 'preferences' && movingForward) await savePreferences();
       if (!isManageMode) {
-        const persistedTarget: PersistedStep = target === 'review' ? 'resume' : target;
+        const persistedTarget: PersistedStep = target === 'review' ? 'preferences' : target;
         await onboardingApi.saveStep(persistedTarget);
       }
       setStep(target);
@@ -1040,7 +1070,14 @@ export function OnboardingPage({
           )}
 
           {step === 'resume' && !isManageMode && (
-            <ResumeManager onResumesChanged={() => void refreshData()} />
+            <ResumeAutofillStep
+              user={user}
+              data={data}
+              onAutofilled={handleResumeAutofilled}
+              onResumesChanged={() => void refreshData()}
+              onSkip={() => void goTo('personal')}
+              onContinueAfterAutofill={() => void goTo('personal')}
+            />
           )}
 
           {step === 'review' && !isManageMode && (

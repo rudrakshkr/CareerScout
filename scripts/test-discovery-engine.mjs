@@ -1,5 +1,5 @@
 import { generateGroundedDraftProposals } from '../apps/server/dist/discovery/people-and-drafts.js';
-import { unwrapRedirectUrlSync } from '../apps/server/dist/discovery/connectors.js';
+import { buildFirecrawlJobQueries, CURATED_ATS_BOARDS, unwrapRedirectUrlSync } from '../apps/server/dist/discovery/connectors.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -545,4 +545,19 @@ test('unwraps Google redirect links, matches realistic LinkedIn founder snippets
     { skipFallbackIfNoContacts: true },
   );
   assert.equal(skipped.length, 0);
+});
+
+test('builds deduplicated multi-wave Firecrawl job queries and includes verified India/Remote ATS boards', () => {
+  const queries = buildFirecrawlJobQueries({
+    roleTitles: ['Full Stack Developer Intern', 'Backend Developer Intern'],
+    internOnly: true,
+    includeNational: true,
+    includeInternational: true,
+    homeCountry: 'India',
+  });
+  assert.ok(queries.length >= 8, 'Should build enough distinct queries for multiple overnight waves');
+  assert.ok(queries.some((q) => q.includes('job-boards.greenhouse.io')));
+  assert.ok(queries.some((q) => q.includes('relocation support')));
+  assert.ok(CURATED_ATS_BOARDS.some((b) => b.token === 'interview-kickstart'));
+  assert.ok(CURATED_ATS_BOARDS.some((b) => b.token === 'enterpret'));
 });

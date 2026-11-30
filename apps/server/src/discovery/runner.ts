@@ -444,8 +444,8 @@ export function startDiscoveryRun(
       level: 'info',
       message:
         config.mode === 'overnight'
-          ? `Started Overnight Deep Researcher (50+ India/Global ATS boards + Firecrawl v2 + Real-People Waterfall & Backfill, cap: ${config.maxJobsToSave} matches).`
-          : `Started Quick Scan (fast internship feeds + top 16 India/Global ATS boards + real-people lookup, cap: ${config.maxJobsToSave} matches).`,
+          ? `Started Multi-Wave Overnight Researcher (window: ${Math.round(config.maxDurationMinutes / 60)}h, 60+ India/Global ATS boards + Firecrawl v2 + Real-People Waterfall & Backfill, cap: ${config.maxJobsToSave} matches).`
+          : `Started Quick Scan (fast internship feeds + top 20 India/Global ATS boards + real-people lookup, cap: ${config.maxJobsToSave} matches).`,
     },
   ];
 
@@ -456,7 +456,7 @@ export function startDiscoveryRun(
       mode: config.mode,
       status: 'running',
       configJson: JSON.stringify(config),
-      checkpointJson: JSON.stringify({ stage: 'initializing' }),
+      checkpointJson: JSON.stringify({ stage: 'initializing', wave: 1 }),
       logsJson: JSON.stringify(initialLogs),
       startedAt: new Date(),
     })
@@ -483,12 +483,18 @@ async function executeDiscoveryLoop(
   let draftsCreated = 0;
   let deepCompanyLookups = 0;
   let firecrawlCreditsLeft = Math.max(0, config.firecrawlCreditBudget);
+  let firecrawlQueryOffset = 0;
   let firecrawlHaltedReason: string | null = null;
   const deadline = Date.now() + Math.max(1, config.maxDurationMinutes) * 60_000;
 
+  // Persist across all overnight waves so we never waste time on dead ATS boards or spend credits twice on one company
+  const emptyAtsBoards = new Set<string>();
+  const researchedCompanies = new Set<string>();
+  const backfilledCompanies = new Set<string>();
+
   const pushLog = (level: RunLogEntry['level'], message: string, checkpoint?: Record<string, unknown>) => {
     logs.push({ at: new Date().toISOString(), level, message });
-    if (logs.length > 120) logs.splice(0, logs.length - 120);
+    if (logs.length > 160) logs.splice(0, logs.length - 160);
     db.update(researchRuns)
       .set({
         jobsScanned,
@@ -517,342 +523,409 @@ async function executeDiscoveryLoop(
       model: runtimeConfig.ollamaModel,
     };
 
-    // Reserve ~60% of Firecrawl credits specifically for finding real people & company domains
-    const fcJobBudget = runtimeConfig.firecrawlApiKey && firecrawlCreditsLeft > 0
-      ? config.mode === 'overnight'
-        ? Math.max(1, Math.min(10, Math.floor(firecrawlCreditsLeft * 0.4)))
-        : Math.max(1, Math.min(3, Math.floor(firecrawlCreditsLeft * 0.4)))
+    const allBoards = [...(config.customBoards ?? []), ...CURATED_ATS_BOARDS];
+    const selectedBoards = config.mode === 'quick' ? allBoards.slice(0, 20) : allBoards;
+
+    // Reserve ~60% of total Firecrawl credits specifically for finding real people & company domains
+    const totalFcJobAllowance = runtimeConfig.firecrawlApiKey && firecrawlCreditsLeft > 0
+      ? Math.max(1, Math.floor(firecrawlCreditsLeft * 0.4))
       : 0;
+    let fcJobCreditsLeft = totalFcJobAllowance;
 
     pushLog(
       'info',
-      `Loaded ${profile.preferredRoles.length} target roles (${internOnly ? 'STRICT INTERNSHIP-ONLY' : 'mixed seniority'}) · Firecrawl: ${runtimeConfig.firecrawlApiKey ? `enabled (${firecrawlCreditsLeft} total credits: up to ${fcJobBudget} for jobs, rest reserved for real people)` : 'not configured'} · Ollama: ${config.useLocalOllama ? runtimeConfig.ollamaModel || 'auto-detect' : 'off'}.`,
+      `Loaded ${profile.preferredRoles.length} target roles (${internOnly ? 'STRICT INTERNSHIP-ONLY' : 'mixed seniority'}) · ${selectedBoards.length} ATS boards · Firecrawl: ${runtimeConfig.firecrawlApiKey ? `${firecrawlCreditsLeft} credits (${fcJobCreditsLeft} max for jobs, rest reserved for real people)` : 'not configured'} · Ollama: ${config.useLocalOllama ? runtimeConfig.ollamaModel || 'auto-detect' : 'off'}.`,
     );
 
-    const allBoards = [...(config.customBoards ?? []), ...CURATED_ATS_BOARDS];
-    const selectedBoards = config.mode === 'quick' ? allBoards.slice(0, 16) : allBoards;
+    let wave = 0;
+    const maxWaves = config.mode === 'overnight' ? 12 : 1;
 
-    const sourceTasks: Array<{ label: string; maxPerSource: number; run: () => Promise<RawDiscoveredJob[]> }> = [
-      { label: 'RemoteFirstJobs API', maxPerSource: 20, run: () => fetchRemoteFirstJobs(internOnly) },
-      { label: 'Remotive API', maxPerSource: 20, run: () => fetchRemotiveJobs(searchTerms, internOnly) },
-      { label: 'Hacker News Who Is Hiring', maxPerSource: 20, run: () => fetchHackerNewsHiringJobs() },
-    ];
+    while (wave < maxWaves && !control.cancelled && Date.now() < deadline && jobsMatched < config.maxJobsToSave) {
+      wave += 1;
+      const waveStartMatches = jobsMatched;
+      const waveStartContacts = contactsFound;
 
-    if (runtimeConfig.firecrawlApiKey && fcJobBudget > 0) {
-      sourceTasks.push({
-        label: 'Firecrawl v2 Targeted ATS & Startup Internships',
-        maxPerSource: 30,
-        run: async () => {
-          const res = await fetchFirecrawlDiscoveryJobs({
-            apiKey: runtimeConfig.firecrawlApiKey!,
-            roleTitles: searchTerms.length ? searchTerms : ['Software Engineering Intern'],
-            internOnly,
-            includeNational: config.includeNational,
-            includeInternational: config.includeInternational,
-            homeCountry,
-            creditBudget: fcJobBudget,
-          });
-          firecrawlCreditsLeft = Math.max(0, firecrawlCreditsLeft - res.creditsUsed);
-          if (res.error) {
-            firecrawlHaltedReason = res.error;
-            pushLog('warn', `Firecrawl job search stopped: ${res.error}`);
-          }
-          return res.jobs;
-        },
-      });
-    }
-
-    for (const board of selectedBoards) {
-      sourceTasks.push({
-        label: `${board.companyName} (${board.provider})`,
-        maxPerSource: 8,
-        run: () =>
-          board.provider === 'ashby'
-            ? fetchAshbyBoard(board.token, board.companyName)
-            : board.provider === 'greenhouse'
-              ? fetchGreenhouseBoard(board.token, board.companyName)
-              : fetchLeverBoard(board.token, board.companyName),
-      });
-    }
-
-    sourceTasks.push({
-      label: 'SimplifyJobs Active SWE Internships',
-      maxPerSource: config.mode === 'overnight' ? 30 : 12,
-      run: () => fetchSimplifyInternships(),
-    });
-
-    if (config.mode === 'overnight') {
-      sourceTasks.push(
-        { label: 'Arbeitnow Tech Board', maxPerSource: 15, run: () => fetchArbeitnowJobs() },
-        { label: 'Jobicy Dev Feed', maxPerSource: 15, run: () => fetchJobicyJobs() },
-      );
-    }
-
-    const researchedCompanies = new Set<string>();
-
-    for (const task of sourceTasks) {
-      if (control.cancelled || Date.now() >= deadline || jobsMatched >= config.maxJobsToSave) break;
-      pushLog('info', `Scanning ${task.label}…`, { source: task.label });
-
-      let rawJobs: RawDiscoveredJob[] = [];
-      try {
-        rawJobs = await task.run();
-      } catch (err) {
-        pushLog('warn', `${task.label} failed: ${err instanceof Error ? err.message : 'network error'}`);
-        continue;
+      if (wave > 1) {
+        pushLog(
+          'info',
+          `Starting Overnight Wave ${wave} (${Math.max(1, Math.round((deadline - Date.now()) / 60_000))} min left in window, ${firecrawlCreditsLeft} Firecrawl credits remaining, skipping ${emptyAtsBoards.size} empty/404 boards)…`,
+          { stage: 'wave_running', wave },
+        );
       }
 
-      let sourceNewMatches = 0;
-      for (const rawJob of rawJobs) {
-        if (control.cancelled || Date.now() >= deadline || jobsMatched >= config.maxJobsToSave || sourceNewMatches >= task.maxPerSource) break;
-        jobsScanned += 1;
+      const sourceTasks: Array<{
+        label: string;
+        boardKey?: string;
+        maxPerSource: number;
+        run: () => Promise<RawDiscoveredJob[]>;
+      }> = [
+        { label: 'RemoteFirstJobs API', maxPerSource: 20, run: () => fetchRemoteFirstJobs(internOnly) },
+        { label: 'Remotive API', maxPerSource: 20, run: () => fetchRemotiveJobs(searchTerms, internOnly) },
+        { label: 'Hacker News Who Is Hiring', maxPerSource: 20, run: () => fetchHackerNewsHiringJobs() },
+      ];
 
-        const preview = evaluateJobAgainstProfile(rawJob, profile);
-        if (!preview.accepted) continue;
-        if (!config.includeNational && preview.countryScope === 'national') continue;
-        if (!config.includeInternational && preview.countryScope === 'international') continue;
+      // Wave 1 gets up to 6 Firecrawl job queries; subsequent waves run 2 fresh queries each until fcJobCreditsLeft runs out
+      const waveFcJobBudget =
+        runtimeConfig.firecrawlApiKey && !firecrawlHaltedReason && fcJobCreditsLeft > 0 && firecrawlCreditsLeft > 0
+          ? Math.min(fcJobCreditsLeft, firecrawlCreditsLeft, wave === 1 ? (config.mode === 'overnight' ? 6 : 3) : 2)
+          : 0;
 
-        const alreadySaved = db
-          .select({ id: jobOpportunities.id })
-          .from(jobOpportunities)
-          .where(and(eq(jobOpportunities.userId, userId), eq(jobOpportunities.fingerprint, preview.fingerprint)))
-          .get();
-        if (alreadySaved) continue;
-
-        if (
-          config.mode === 'overnight'
-          && ollamaOpts.enabled
-          && preview.countryScope !== 'national'
-          && (rawJob.description?.length ?? 0) >= 80
-        ) {
-          const aiIntl = await verifyInternationalEligibilityWithAi({
-            ollama: ollamaOpts,
-            jobTitle: rawJob.title,
-            companyName: rawJob.companyName,
-            locationText: rawJob.locationText ?? '',
-            sponsorshipNote: rawJob.sponsorshipNote ?? null,
-            description: rawJob.description ?? '',
-            homeCountry,
-          });
-          if (aiIntl && !aiIntl.eligibleFromIndia) {
-            pushLog('info', `AI skipped international job "${rawJob.title}" at ${rawJob.companyName}: ${aiIntl.reason}`);
-            continue;
-          }
-        }
-
-        const compKey = normalizeCompanyName(rawJob.companyName);
-        const isDeepOvernight = config.mode === 'overnight';
-        const maxDeepLookups = isDeepOvernight ? 45 : 10;
-        const allowDeepPeople = !researchedCompanies.has(compKey) && deepCompanyLookups < maxDeepLookups;
-        const firecrawlKeyForPeople =
-          allowDeepPeople && !firecrawlHaltedReason && firecrawlCreditsLeft > 0
-            ? runtimeConfig.firecrawlApiKey
-            : null;
-
-        const result = await persistJobWithContactsAndDrafts(db, profile, rawJob, {
-          forceAccept: false,
-          generateDrafts: config.generateDrafts,
-          allowExternalContactLookup: allowDeepPeople,
-          firecrawlApiKey: firecrawlKeyForPeople,
-          githubToken: runtimeConfig.githubToken,
-          useLocalOllama: config.useLocalOllama,
-          ollamaBaseUrl: runtimeConfig.ollamaBaseUrl,
-          ollamaModel: runtimeConfig.ollamaModel,
+      if (waveFcJobBudget > 0) {
+        sourceTasks.push({
+          label: `Firecrawl v2 Targeted ATS & Startup Search (Wave ${wave})`,
+          maxPerSource: 30,
+          run: async () => {
+            const res = await fetchFirecrawlDiscoveryJobs({
+              apiKey: runtimeConfig.firecrawlApiKey!,
+              roleTitles: searchTerms.length ? searchTerms : ['Software Engineering Intern'],
+              internOnly,
+              includeNational: config.includeNational,
+              includeInternational: config.includeInternational,
+              homeCountry,
+              creditBudget: waveFcJobBudget,
+              queryOffset: firecrawlQueryOffset,
+            });
+            firecrawlCreditsLeft = Math.max(0, firecrawlCreditsLeft - res.creditsUsed);
+            fcJobCreditsLeft = Math.max(0, fcJobCreditsLeft - res.creditsUsed);
+            firecrawlQueryOffset += res.queriesConsumed;
+            if (res.error) {
+              firecrawlHaltedReason = res.error;
+              pushLog('warn', `Firecrawl job search stopped: ${res.error}`);
+            }
+            return res.jobs;
+          },
         });
+      }
 
-        if (result.firecrawlCreditsUsed > 0) {
-          firecrawlCreditsLeft = Math.max(0, firecrawlCreditsLeft - result.firecrawlCreditsUsed);
-        }
-        if (result.diagnostics?.firecrawlError && !firecrawlHaltedReason) {
-          firecrawlHaltedReason = result.diagnostics.firecrawlError;
-          pushLog('warn', `Firecrawl people lookup paused: ${firecrawlHaltedReason}`);
+      for (const board of selectedBoards) {
+        const boardKey = `${board.provider}:${board.token}`;
+        if (wave > 1 && emptyAtsBoards.has(boardKey)) continue;
+        sourceTasks.push({
+          label: `${board.companyName} (${board.provider})`,
+          boardKey,
+          maxPerSource: 8,
+          run: () =>
+            board.provider === 'ashby'
+              ? fetchAshbyBoard(board.token, board.companyName)
+              : board.provider === 'greenhouse'
+                ? fetchGreenhouseBoard(board.token, board.companyName)
+                : fetchLeverBoard(board.token, board.companyName),
+        });
+      }
+
+      sourceTasks.push({
+        label: 'SimplifyJobs Active SWE Internships',
+        maxPerSource: config.mode === 'overnight' ? 30 : 12,
+        run: () => fetchSimplifyInternships(),
+      });
+
+      if (config.mode === 'overnight') {
+        sourceTasks.push(
+          { label: 'Arbeitnow Tech Board', maxPerSource: 15, run: () => fetchArbeitnowJobs() },
+          { label: 'Jobicy Dev Feed', maxPerSource: 15, run: () => fetchJobicyJobs() },
+        );
+      }
+
+      for (const task of sourceTasks) {
+        if (control.cancelled || Date.now() >= deadline || jobsMatched >= config.maxJobsToSave) break;
+        pushLog('info', `[Wave ${wave}] Scanning ${task.label}…`, { wave, source: task.label });
+
+        let rawJobs: RawDiscoveredJob[] = [];
+        try {
+          rawJobs = await task.run();
+        } catch (err) {
+          pushLog('warn', `[Wave ${wave}] ${task.label} failed: ${err instanceof Error ? err.message : 'network error'}`);
+          continue;
         }
 
-        if (result.accepted && result.isNew) {
-          if (allowDeepPeople) {
-            researchedCompanies.add(compKey);
-            deepCompanyLookups += 1;
+        if (task.boardKey && rawJobs.length === 0) {
+          emptyAtsBoards.add(task.boardKey);
+        }
+
+        let sourceNewMatches = 0;
+        for (const rawJob of rawJobs) {
+          if (control.cancelled || Date.now() >= deadline || jobsMatched >= config.maxJobsToSave || sourceNewMatches >= task.maxPerSource) break;
+          jobsScanned += 1;
+
+          const preview = evaluateJobAgainstProfile(rawJob, profile);
+          if (!preview.accepted) continue;
+          if (!config.includeNational && preview.countryScope === 'national') continue;
+          if (!config.includeInternational && preview.countryScope === 'international') continue;
+
+          const alreadySaved = db
+            .select({ id: jobOpportunities.id })
+            .from(jobOpportunities)
+            .where(and(eq(jobOpportunities.userId, userId), eq(jobOpportunities.fingerprint, preview.fingerprint)))
+            .get();
+          if (alreadySaved) continue;
+
+          if (
+            config.mode === 'overnight'
+            && ollamaOpts.enabled
+            && preview.countryScope !== 'national'
+            && (rawJob.description?.length ?? 0) >= 80
+          ) {
+            const aiIntl = await verifyInternationalEligibilityWithAi({
+              ollama: ollamaOpts,
+              jobTitle: rawJob.title,
+              companyName: rawJob.companyName,
+              locationText: rawJob.locationText ?? '',
+              sponsorshipNote: rawJob.sponsorshipNote ?? null,
+              description: rawJob.description ?? '',
+              homeCountry,
+            });
+            if (aiIntl && !aiIntl.eligibleFromIndia) {
+              pushLog('info', `AI skipped international job "${rawJob.title}" at ${rawJob.companyName}: ${aiIntl.reason}`);
+              continue;
+            }
           }
-          jobsMatched += 1;
-          sourceNewMatches += 1;
-          contactsFound += result.contactsAdded;
-          draftsCreated += result.draftsAdded;
+
+          const compKey = normalizeCompanyName(rawJob.companyName);
+          const isDeepOvernight = config.mode === 'overnight';
+          const maxDeepLookups = isDeepOvernight ? 60 : 12;
+          const allowDeepPeople = !researchedCompanies.has(compKey) && deepCompanyLookups < maxDeepLookups;
+          const firecrawlKeyForPeople =
+            allowDeepPeople && !firecrawlHaltedReason && firecrawlCreditsLeft > 0
+              ? runtimeConfig.firecrawlApiKey
+              : null;
+
+          const result = await persistJobWithContactsAndDrafts(db, profile, rawJob, {
+            forceAccept: false,
+            generateDrafts: config.generateDrafts,
+            allowExternalContactLookup: allowDeepPeople,
+            firecrawlApiKey: firecrawlKeyForPeople,
+            githubToken: runtimeConfig.githubToken,
+            useLocalOllama: config.useLocalOllama,
+            ollamaBaseUrl: runtimeConfig.ollamaBaseUrl,
+            ollamaModel: runtimeConfig.ollamaModel,
+          });
+
+          if (result.firecrawlCreditsUsed > 0) {
+            firecrawlCreditsLeft = Math.max(0, firecrawlCreditsLeft - result.firecrawlCreditsUsed);
+          }
+          if (result.diagnostics?.firecrawlError && !firecrawlHaltedReason) {
+            firecrawlHaltedReason = result.diagnostics.firecrawlError;
+            pushLog('warn', `Firecrawl people lookup paused: ${firecrawlHaltedReason}`);
+          }
+
+          if (result.accepted && result.isNew) {
+            if (allowDeepPeople) {
+              researchedCompanies.add(compKey);
+              deepCompanyLookups += 1;
+            }
+            jobsMatched += 1;
+            sourceNewMatches += 1;
+            contactsFound += result.contactsAdded;
+            draftsCreated += result.draftsAdded;
+          }
+        }
+
+        if (rawJobs.length > 0 || sourceNewMatches > 0) {
+          pushLog(
+            'info',
+            `[Wave ${wave}] ${task.label}: ${rawJobs.length} scanned -> ${sourceNewMatches} new strict matches (${contactsFound} verified contacts, ${firecrawlCreditsLeft} Firecrawl credits left).`,
+            { wave, source: task.label, jobsScanned, jobsMatched, contactsFound, draftsCreated, firecrawlCreditsLeft },
+          );
+        }
+
+        if (config.mode === 'overnight' && !control.cancelled) {
+          await sleepCancelable(1200, control);
         }
       }
+
+      // Overnight People-Backfill Pass: revisit saved jobs that still lack verified contacts (once per company across all waves)
+      if (
+        config.mode === 'overnight'
+        && config.generateDrafts
+        && !control.cancelled
+        && Date.now() < deadline
+      ) {
+        const savedJobs = db
+          .select()
+          .from(jobOpportunities)
+          .where(eq(jobOpportunities.userId, userId))
+          .orderBy(desc(jobOpportunities.matchScore))
+          .all();
+        const existingContactRows = db
+          .select({ jobId: companyContacts.jobId })
+          .from(companyContacts)
+          .where(eq(companyContacts.userId, userId))
+          .all();
+        const jobsWithContacts = new Set(existingContactRows.map((c) => c.jobId).filter(Boolean));
+        const jobsNeedingPeople = savedJobs.filter(
+          (j) => !jobsWithContacts.has(j.id) && !backfilledCompanies.has(normalizeCompanyName(j.companyName)),
+        );
+
+        if (jobsNeedingPeople.length > 0) {
+          pushLog('info', `[Wave ${wave}] Starting People-Backfill for ${jobsNeedingPeople.length} job(s) without verified contacts…`, {
+            stage: 'people_backfill',
+            wave,
+          });
+
+          let processedThisWave = 0;
+          for (const job of jobsNeedingPeople) {
+            if (control.cancelled || Date.now() >= deadline || processedThisWave >= 20) break;
+            const compKey = normalizeCompanyName(job.companyName);
+            if (backfilledCompanies.has(compKey)) continue;
+            backfilledCompanies.add(compKey);
+            processedThisWave += 1;
+
+            const compRow = job.companyId
+              ? db.select({ websiteUrl: companies.websiteUrl }).from(companies).where(eq(companies.id, job.companyId)).get()
+              : null;
+
+            const rawJob: RawDiscoveredJob = {
+              sourceName: job.sourceName,
+              sourceUrl: job.sourceUrl,
+              applyUrl: job.applyUrl,
+              title: job.title,
+              companyName: job.companyName,
+              companyWebsite: compRow?.websiteUrl ?? null,
+              locationText: job.locationText,
+              salaryText: job.salaryText,
+              description: job.description,
+              postedAt: job.postedAt,
+            };
+
+            const discovery = await discoverCompanyContacts(rawJob, {
+              deepLookup: true,
+              firecrawlApiKey: !firecrawlHaltedReason && firecrawlCreditsLeft > 0 ? runtimeConfig.firecrawlApiKey : null,
+              githubToken: runtimeConfig.githubToken,
+              ollama: ollamaOpts,
+            });
+
+            if (discovery.firecrawlCreditsUsed > 0) {
+              firecrawlCreditsLeft = Math.max(0, firecrawlCreditsLeft - discovery.firecrawlCreditsUsed);
+            }
+            if (discovery.diagnostics.firecrawlError && !firecrawlHaltedReason) {
+              firecrawlHaltedReason = discovery.diagnostics.firecrawlError;
+              pushLog('warn', `Firecrawl backfill paused: ${firecrawlHaltedReason}`);
+            }
+            if (discovery.diagnostics.resolvedDomain && job.companyId && !compRow?.websiteUrl) {
+              db.update(companies)
+                .set({ websiteUrl: `https://${discovery.diagnostics.resolvedDomain}`, updatedAt: new Date() })
+                .where(eq(companies.id, job.companyId))
+                .run();
+            }
+
+            if (discovery.contacts.length > 0) {
+              const contactIds: string[] = [];
+              for (const contact of discovery.contacts) {
+                const cid = randomUUID();
+                db.insert(companyContacts)
+                  .values({
+                    id: cid,
+                    userId,
+                    companyId: job.companyId,
+                    jobId: job.id,
+                    companyName: job.companyName,
+                    fullName: contact.fullName.slice(0, 120),
+                    roleTitle: contact.roleTitle?.slice(0, 140) ?? null,
+                    contactType: contact.contactType,
+                    email: contact.email,
+                    profileUrl: contact.profileUrl,
+                    platform: contact.platform,
+                    sourceUrl: contact.sourceUrl,
+                    sourceNote: contact.sourceNote.slice(0, 500),
+                    confidence: contact.confidence,
+                    lastVerifiedAt: new Date(),
+                  })
+                  .run();
+                contactIds.push(cid);
+                contactsFound += 1;
+              }
+
+              let matchedSkills: string[] = [];
+              try {
+                const parsed = JSON.parse(job.matchedSkillsJson) as unknown;
+                if (Array.isArray(parsed)) matchedSkills = parsed.filter((s): s is string => typeof s === 'string');
+              } catch {
+                matchedSkills = [];
+              }
+
+              const proposals = await generateGroundedDraftProposals(
+                rawJob,
+                matchedSkills,
+                discovery.contacts,
+                profile,
+                ollamaOpts,
+                job.matchScore,
+                { skipFallbackIfNoContacts: true },
+              );
+
+              for (const proposal of proposals) {
+                const linkedContactId =
+                  proposal.contactIndex !== null && contactIds[proposal.contactIndex]
+                    ? contactIds[proposal.contactIndex]
+                    : null;
+                db.insert(outreachDrafts)
+                  .values({
+                    id: randomUUID(),
+                    userId,
+                    jobId: job.id,
+                    contactId: linkedContactId,
+                    companyName: job.companyName,
+                    roleTitle: job.title,
+                    channel: proposal.channel,
+                    recipientLabel: proposal.recipientLabel.slice(0, 160),
+                    recipientTarget: proposal.recipientTarget?.slice(0, 500) ?? null,
+                    subject: proposal.subject?.slice(0, 220) ?? null,
+                    body: proposal.body.slice(0, 4000),
+                    groundingFactsJson: JSON.stringify(proposal.groundingFacts),
+                    status: 'pending_review',
+                  })
+                  .run();
+                draftsCreated += 1;
+              }
+
+              pushLog(
+                'info',
+                `[Wave ${wave}] Backfill found ${discovery.contacts.length} real contact(s) at ${job.companyName} -> drafted ${proposals.length} direct message(s).`,
+              );
+            } else {
+              pushLog(
+                'info',
+                `[Wave ${wave}] Backfill checked ${job.companyName} (domain: ${discovery.diagnostics.resolvedDomain || 'unresolved'}, LinkedIn hits: ${discovery.diagnostics.linkedinHitsReturned}, rejected: ${discovery.diagnostics.linkedinRejected}, GitHub: ${discovery.diagnostics.githubMembersFound}).`,
+              );
+            }
+          }
+        }
+      }
+
+      const waveNewMatches = jobsMatched - waveStartMatches;
+      const waveNewContacts = contactsFound - waveStartContacts;
+
+      if (config.mode !== 'overnight' || control.cancelled || jobsMatched >= config.maxJobsToSave) {
+        break;
+      }
+
+      const remainingMs = deadline - Date.now();
+      // Stop cleanly if less than 15 minutes remain in the overnight window
+      if (remainingMs < 15 * 60_000) {
+        pushLog('info', `Wave ${wave} finished (+${waveNewMatches} matches, +${waveNewContacts} contacts). Overnight window reached.`);
+        break;
+      }
+
+      const sleepMs = Math.min(60 * 60_000, Math.max(10 * 60_000, remainingMs - 10 * 60_000));
+      const sleepMins = Math.round(sleepMs / 60_000);
+      const nextWaveAt = new Date(Date.now() + sleepMs).toLocaleTimeString();
 
       pushLog(
         'info',
-        `${task.label}: ${rawJobs.length} scanned -> ${sourceNewMatches} new strict matches (${contactsFound} verified current contacts, ${firecrawlCreditsLeft} Firecrawl credits left).`,
-        { source: task.label, jobsScanned, jobsMatched, contactsFound, draftsCreated, firecrawlCreditsLeft },
+        `Wave ${wave} complete (+${waveNewMatches} matches, +${waveNewContacts} contacts). Sleeping ${sleepMins} min until Wave ${wave + 1} at ${nextWaveAt} (${Math.round(remainingMs / 60_000)} min left in overnight window)…`,
+        { stage: 'sleeping_between_waves', wave, nextWaveAt },
       );
 
-      if (config.mode === 'overnight' && !control.cancelled) {
-        await sleepCancelable(1500, control);
-      }
-    }
-
-    // Overnight People-Backfill Pass: revisit saved jobs that still have 0 verified contacts
-    if (
-      config.mode === 'overnight'
-      && config.generateDrafts
-      && !control.cancelled
-      && Date.now() < deadline
-    ) {
-      const savedJobs = db
-        .select()
-        .from(jobOpportunities)
-        .where(eq(jobOpportunities.userId, userId))
-        .orderBy(desc(jobOpportunities.matchScore))
-        .all();
-      const existingContactRows = db
-        .select({ jobId: companyContacts.jobId })
-        .from(companyContacts)
-        .where(eq(companyContacts.userId, userId))
-        .all();
-      const jobsWithContacts = new Set(existingContactRows.map((c) => c.jobId).filter(Boolean));
-      const jobsNeedingPeople = savedJobs.filter((j) => !jobsWithContacts.has(j.id));
-
-      if (jobsNeedingPeople.length > 0) {
-        pushLog('info', `Starting People-Backfill Pass for ${jobsNeedingPeople.length} matched job(s) that still lack verified contacts…`, {
-          stage: 'people_backfill',
-        });
-
-        const backfilledCompanies = new Set<string>();
-        for (const job of jobsNeedingPeople) {
-          if (control.cancelled || Date.now() >= deadline || backfilledCompanies.size >= 25) break;
-          const compKey = normalizeCompanyName(job.companyName);
-          if (backfilledCompanies.has(compKey)) continue;
-          backfilledCompanies.add(compKey);
-
-          const compRow = job.companyId
-            ? db.select({ websiteUrl: companies.websiteUrl }).from(companies).where(eq(companies.id, job.companyId)).get()
-            : null;
-
-          const rawJob: RawDiscoveredJob = {
-            sourceName: job.sourceName,
-            sourceUrl: job.sourceUrl,
-            applyUrl: job.applyUrl,
-            title: job.title,
-            companyName: job.companyName,
-            companyWebsite: compRow?.websiteUrl ?? null,
-            locationText: job.locationText,
-            salaryText: job.salaryText,
-            description: job.description,
-            postedAt: job.postedAt,
-          };
-
-          const discovery = await discoverCompanyContacts(rawJob, {
-            deepLookup: true,
-            firecrawlApiKey: !firecrawlHaltedReason && firecrawlCreditsLeft > 0 ? runtimeConfig.firecrawlApiKey : null,
-            githubToken: runtimeConfig.githubToken,
-            ollama: ollamaOpts,
-          });
-
-          if (discovery.firecrawlCreditsUsed > 0) {
-            firecrawlCreditsLeft = Math.max(0, firecrawlCreditsLeft - discovery.firecrawlCreditsUsed);
-          }
-          if (discovery.diagnostics.firecrawlError && !firecrawlHaltedReason) {
-            firecrawlHaltedReason = discovery.diagnostics.firecrawlError;
-            pushLog('warn', `Firecrawl backfill paused: ${firecrawlHaltedReason}`);
-          }
-          if (discovery.diagnostics.resolvedDomain && job.companyId && !compRow?.websiteUrl) {
-            db.update(companies)
-              .set({ websiteUrl: `https://${discovery.diagnostics.resolvedDomain}`, updatedAt: new Date() })
-              .where(eq(companies.id, job.companyId))
-              .run();
-          }
-
-          if (discovery.contacts.length > 0) {
-            const contactIds: string[] = [];
-            for (const contact of discovery.contacts) {
-              const cid = randomUUID();
-              db.insert(companyContacts)
-                .values({
-                  id: cid,
-                  userId,
-                  companyId: job.companyId,
-                  jobId: job.id,
-                  companyName: job.companyName,
-                  fullName: contact.fullName.slice(0, 120),
-                  roleTitle: contact.roleTitle?.slice(0, 140) ?? null,
-                  contactType: contact.contactType,
-                  email: contact.email,
-                  profileUrl: contact.profileUrl,
-                  platform: contact.platform,
-                  sourceUrl: contact.sourceUrl,
-                  sourceNote: contact.sourceNote.slice(0, 500),
-                  confidence: contact.confidence,
-                  lastVerifiedAt: new Date(),
-                })
-                .run();
-              contactIds.push(cid);
-              contactsFound += 1;
-            }
-
-            let matchedSkills: string[] = [];
-            try {
-              const parsed = JSON.parse(job.matchedSkillsJson) as unknown;
-              if (Array.isArray(parsed)) matchedSkills = parsed.filter((s): s is string => typeof s === 'string');
-            } catch {
-              matchedSkills = [];
-            }
-
-            const proposals = await generateGroundedDraftProposals(
-              rawJob,
-              matchedSkills,
-              discovery.contacts,
-              profile,
-              ollamaOpts,
-              job.matchScore,
-              { skipFallbackIfNoContacts: true },
-            );
-
-            for (const proposal of proposals) {
-              const linkedContactId =
-                proposal.contactIndex !== null && contactIds[proposal.contactIndex]
-                  ? contactIds[proposal.contactIndex]
-                  : null;
-              db.insert(outreachDrafts)
-                .values({
-                  id: randomUUID(),
-                  userId,
-                  jobId: job.id,
-                  contactId: linkedContactId,
-                  companyName: job.companyName,
-                  roleTitle: job.title,
-                  channel: proposal.channel,
-                  recipientLabel: proposal.recipientLabel.slice(0, 160),
-                  recipientTarget: proposal.recipientTarget?.slice(0, 500) ?? null,
-                  subject: proposal.subject?.slice(0, 220) ?? null,
-                  body: proposal.body.slice(0, 4000),
-                  groundingFactsJson: JSON.stringify(proposal.groundingFacts),
-                  status: 'pending_review',
-                })
-                .run();
-              draftsCreated += 1;
-            }
-
-            pushLog(
-              'info',
-              `Backfill found ${discovery.contacts.length} real contact(s) at ${job.companyName} (${discovery.diagnostics.resolvedDomain || 'no domain'}) -> drafted ${proposals.length} direct message(s).`,
-            );
-          } else {
-            pushLog(
-              'info',
-              `Backfill checked ${job.companyName} (domain: ${discovery.diagnostics.resolvedDomain || 'unresolved'}, LinkedIn hits: ${discovery.diagnostics.linkedinHitsReturned}, rejected: ${discovery.diagnostics.linkedinRejected}, GitHub: ${discovery.diagnostics.githubMembersFound}).`,
-            );
-          }
-        }
-      }
+      await sleepCancelable(sleepMs, control);
     }
 
     const finalStatus = control.cancelled ? 'cancelled' : 'completed';
     pushLog(
       'info',
       finalStatus === 'cancelled'
-        ? `Run stopped. Saved ${jobsMatched} matches, ${contactsFound} verified current contacts, and ${draftsCreated} drafts.`
-        : `Research complete! All ${sourceTasks.length} sources + people-backfill finished: ${jobsScanned} scanned -> ${jobsMatched} strict matches, ${contactsFound} verified current contacts, ${draftsCreated} drafts.`,
-      { stage: finalStatus },
+        ? `Run stopped after Wave ${wave}. Saved ${jobsMatched} matches, ${contactsFound} verified current contacts, and ${draftsCreated} drafts.`
+        : `Overnight research complete (${wave} wave${wave === 1 ? '' : 's'})! Scanned ${jobsScanned} listings -> ${jobsMatched} strict matches, ${contactsFound} verified current contacts, ${draftsCreated} drafts.`,
+      { stage: finalStatus, wavesCompleted: wave },
     );
 
     db.update(researchRuns)

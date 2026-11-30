@@ -1,48 +1,135 @@
 # CareerScout
 
-A local-first, multi-user AI job discovery and application research assistant.
+**CareerScout** is a local-first AI job discovery, contact verification, and outreach workspace. Everything runs on your own machine—your SQLite database, resumes, profile, and local LLM (via [Ollama](https://ollama.com)) stay private and under your control.
 
-CareerScout is designed to discover relevant vacancies from a broad range of permitted sources, evaluate them against an individual's profile, research companies and publicly documented hiring contacts, and prepare tailored application materials. Applications and outreach remain human-approved actions.
+## What It Does
 
-## Current status
+- **Resume-Grounded Profile Hub:** Upload your PDF resume, review extracted education, projects, and skills, and define your target roles, preferred locations, and seniority rules (including strict internship-only filtering).
+- **Multi-Source & Overnight Job Discovery:** Scans 40+ verified live Greenhouse, Lever, and Ashby ATS boards alongside RemoteFirstJobs, Remotive, Hacker News *Who Is Hiring*, SimplifyJobs, Arbeitnow, Jobicy, and optional Firecrawl v2 web searches. Supports timed multi-wave overnight runs.
+- **Strict Eligibility Filtering:** Filters roles against your target seniority, skills, and location preferences—including double-checked international rules (Work-From-Home from your home country or explicit international relocation support without visa blocks).
+- **Verified Current-Employee Contact Discovery:** Finds real hiring managers, founders, recruiters, and engineers via official company sites, verified GitHub organization members, and Firecrawl LinkedIn lookups, while actively rejecting ex-employees, ended tenures, and wrong-company matches.
+- **Human-in-the-Loop Outreach & Cover Letters:** Generates tailored, cliché-free cover letters and short referral/application drafts grounded strictly in your verified projects and skills. Nothing is ever sent automatically—drafts stay in **Outreach drafts** until you edit, approve, or reject them into **Reviewed drafts**.
+- **Application Pipeline Tracker:** Track saved, preparing, applied, interviewing, offer, and rejected roles in one place.
 
-This repository is at the foundation stage. The initial workspace contains a React dashboard, a local Express API, shared types, and architecture notes. Job collectors, authentication, persistence, AI workflows, and application generation are planned but are not implemented yet.
+---
 
-## Requirements
+## Prerequisites
 
-- Node.js 24 or newer (Node.js 22.12+ is the minimum supported by this project setup)
-- npm 11 or a compatible recent npm release
+Make sure these are installed on your computer before starting:
 
-## Run locally
+1. **Node.js (v20 or newer, LTS recommended)** — [Download Node.js](https://nodejs.org/)
+2. **Git** — [Download Git](https://git-scm.com/)
+3. **Ollama (for local AI)** — [Download Ollama](https://ollama.com/download)
+4. **Hardware recommendation:** At least **8 GB RAM** (12–16 GB recommended) and **~4 GB free disk space** for the default local model (`qwen3.5:4b`).
+
+---
+
+## Quick Start
+
+### 1. Clone the Repository
+
+```bash
+git clone <YOUR_GITHUB_REPO_URL>
+cd career-scout
+```
+
+### 2. Install Dependencies & Build Workspaces
 
 ```bash
 npm install
+npm run build
+```
+
+### 3. Install the Local AI Model (Ollama)
+
+Pull `qwen3.5:4b` (recommended for laptops—fast on CPU, low RAM footprint, and tuned for CareerScout's verification and drafting prompts):
+
+```bash
+ollama pull qwen3.5:4b
+```
+
+Verify the model is downloaded:
+
+```bash
+ollama list
+```
+
+> **Linux note:** Ollama runs as a background `systemd` service. If it isn't running, start it with `sudo systemctl start ollama`. On **Windows/macOS**, just make sure the Ollama desktop app is open in your system tray/menu bar.
+
+### 4. Start CareerScout
+
+**On Linux / macOS (recommended for overnight runs with sleep protection):**
+
+```bash
+chmod +x scripts/run-overnight.sh
+./scripts/run-overnight.sh
+```
+
+**On Windows (or standard development mode on any OS):**
+
+```bash
 npm run dev
 ```
 
-- Dashboard: <http://127.0.0.1:5173>
-- Local API health check: <http://127.0.0.1:3001/api/health>
+Once both the API server and dashboard finish starting, open your browser and go to:
 
-The Vite development server proxies `/api` requests to the local API.
+**http://127.0.0.1:5173**
 
-## Workspaces
+---
 
-- `apps/dashboard` — React + TypeScript + Vite user interface
-- `apps/server` — Node.js + Express local API
-- `packages/shared` — shared TypeScript contracts
-- `docs` — architecture and design decisions
+## First-Time Setup Inside the App
 
-## Local data and privacy
+1. **Create Your Local Account:** Register on the login screen. All account data is stored locally in `.local-job-agent/career-scout.sqlite`.
+2. **Upload Your Resume:** Go through **Onboarding** (or **Resume Studio**) to upload your PDF resume, review the extracted skills, projects, and education, and click approve to save them to your **Profile Hub**.
+3. **Set Target Roles & Preferences:** In **Profile Hub**, add your exact target roles (e.g., *Software Engineering Intern*, *Full Stack Developer Intern*), preferred cities/country, and work arrangement preferences.
+4. **Configure Local AI & Optional Integrations (`Settings`):**
+   - **Local Ollama AI (Recommended):** Keep the default URL (`http://127.0.0.1:11434`), click **Detect local models**, select **`qwen3.5:4b`**, and click **Save Ollama config**.
+   - **Firecrawl API Key (Optional, recommended for finding real people):** Create a free account at [firecrawl.dev](https://www.firecrawl.dev/) and paste your API key in Settings. CareerScout uses it to discover startup internships and find verified current founders, managers, and recruiters (reserving 60% of your credit cap for real-people discovery).
+   - **GitHub Personal Access Token (Optional):** Add a read-only GitHub token to avoid public GitHub API rate limits when resolving company engineering team members.
+   - **SMTP Email Settings (Optional):** Configure SMTP (for example, a Gmail App Password) only if you want CareerScout to send emails *after* you explicitly approve them. Otherwise, you can copy drafts with one click and send them manually.
 
-Personal profiles, resumes, application documents, databases, logs, and API credentials must remain outside version control. Runtime data belongs in the ignored `data/` directory. Never commit `.env` files or personal documents.
+---
 
-## Product principles
+## Running Job Discovery
 
-1. Local-first by default; external services are optional providers.
-2. Every user has separate profile, preferences, documents, contacts, and application history.
-3. Job and contact claims retain source evidence; unknown values remain unknown.
-4. Use source-approved APIs, feeds, alerts, and public-page access. Do not bypass access controls or website restrictions.
-5. Do not send messages or submit applications without explicit human approval.
-6. Track external API usage and enforce configurable budgets.
+Open **Research runner** from the sidebar:
 
-See [`docs/architecture.md`](docs/architecture.md) for the initial system boundaries and [`docs/design-references.md`](docs/design-references.md) for dashboard inspiration.
+- **Quick Scan:** Runs a single fast pass across internship feeds and top live ATS boards (~2–5 minutes). Great for testing your filters.
+- **Overnight Run (1–8 hours):** Runs in timed multi-wave passes across all curated ATS boards, public feeds, Firecrawl v2, and a **People-Backfill Pass** for any matched jobs that still lack verified contacts.
+  - **Tip for 8–12 GB RAM laptops:** Close heavy apps (VS Code, extra Chrome tabs) before starting an overnight run so `qwen3.5:4b` stays cleanly in RAM without swapping.
+  - **Tip for Windows users:** Set your PC sleep timer to **Never** while plugged in (or use Microsoft PowerToys **Awake**) before starting an overnight run.
+
+### Reviewing Results
+
+1. **Discover jobs:** Browse matched roles, check match scores/reasons, open the Job Inspector to generate a tailored **Cover Letter**, or click **Save** / **Apply**.
+2. **Outreach drafts:** Review pending referral and outreach messages. Check the verified source proof for each contact, edit if needed, and click **Accept & approve** or **Reject**. If a job doesn't have a verified person yet, click **Find real people** to run a targeted lookup.
+3. **Reviewed drafts:** Access all Approved, Sent, and Rejected drafts (and restore any back to pending if needed).
+4. **Applications:** Track every role from *Saved* through *Interviewing* and *Offer*.
+
+---
+
+## Useful Maintenance Commands
+
+| Task | Command |
+| --- | --- |
+| Build all workspaces | `npm run build` |
+| Strict TypeScript typecheck | `npm run typecheck` |
+| Run automated test suite | `node --test scripts/test-resume-extractor.mjs scripts/test-profile-approval.mjs scripts/test-discovery-engine.mjs scripts/test-cover-letter.mjs` |
+| Audit live ATS boards (check 200 vs 404s) | `node scripts/audit-ats-boards.mjs` |
+| Unload Ollama model from RAM | `ollama stop qwen3.5:4b` |
+| Stop Ollama background service (Linux) | `sudo systemctl stop ollama` |
+
+---
+
+## Privacy & Local Data
+
+- Your SQLite database, uploaded resumes, and saved integration keys live inside `.local-job-agent/` on your machine.
+- Never commit `.env` or `.local-job-agent/` to Git—each person running CareerScout should have their own local database and API keys.
+
+---
+
+## Troubleshooting
+
+- **Ollama shows offline in Settings:** Make sure Ollama is running (`ollama ps` or `sudo systemctl start ollama` on Linux) and reachable at `http://127.0.0.1:11434`.
+- **Slow local AI responses on CPU:** `qwen3.5:4b` runs on CPU with `think: false` and a 4096-token context window, taking ~15–60 seconds per cover letter or draft on a typical laptop. This is normal for local CPU inference.
+- **No real people found for a small startup:** Make sure your Firecrawl API key is saved in **Settings** and has remaining credits. Clicking **Find real people** displays exact lookup diagnostics (resolved domain, LinkedIn hits scanned/rejected, GitHub members, or Firecrawl credit warnings).

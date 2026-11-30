@@ -459,58 +459,72 @@ export async function fetchHackerNewsHiringJobs(): Promise<RawDiscoveredJob[]> {
 
 // Prioritized India-hiring & Global-Remote ATS boards first so both Quick and Overnight runs hit eligible roles fast
 export const CURATED_ATS_BOARDS: Array<{ provider: 'greenhouse' | 'lever' | 'ashby'; token: string; companyName: string }> = [
-  // Strong India engineering hubs & India-remote startups
-  { provider: 'greenhouse', token: 'razorpaysoftwareprivatelimited', companyName: 'Razorpay' },
-  { provider: 'greenhouse', token: 'postman', companyName: 'Postman' },
-  { provider: 'greenhouse', token: 'browserstack', companyName: 'BrowserStack' },
-  { provider: 'greenhouse', token: 'phonepe', companyName: 'PhonePe' },
-  { provider: 'greenhouse', token: 'groww', companyName: 'Groww' },
-  { provider: 'greenhouse', token: 'swiggy', companyName: 'Swiggy' },
-  { provider: 'greenhouse', token: 'chargebee', companyName: 'Chargebee' },
-  { provider: 'greenhouse', token: 'freshworks', companyName: 'Freshworks' },
-  { provider: 'greenhouse', token: 'rubrik', companyName: 'Rubrik' },
-  { provider: 'greenhouse', token: 'cohesity', companyName: 'Cohesity' },
-  { provider: 'greenhouse', token: 'harness', companyName: 'Harness' },
-  { provider: 'greenhouse', token: 'hasura', companyName: 'Hasura' },
-  { provider: 'greenhouse', token: 'sprinklr', companyName: 'Sprinklr' },
-  { provider: 'greenhouse', token: 'nutanix', companyName: 'Nutanix' },
-  { provider: 'greenhouse', token: 'twilio', companyName: 'Twilio' },
-  { provider: 'greenhouse', token: 'atlassian', companyName: 'Atlassian' },
-  { provider: 'lever', token: 'meesho', companyName: 'Meesho' },
-  { provider: 'lever', token: 'cred', companyName: 'CRED' },
+  // Top verified live boards with active internships + India/Global-Remote roles
+  { provider: 'greenhouse', token: 'agoda', companyName: 'Agoda' },
   { provider: 'lever', token: 'paytm', companyName: 'Paytm' },
-  { provider: 'lever', token: 'dream11', companyName: 'Dream11' },
-  { provider: 'ashby', token: 'deel', companyName: 'Deel' },
+  { provider: 'greenhouse', token: 'coinbase', companyName: 'Coinbase' },
+  { provider: 'greenhouse', token: 'stripe', companyName: 'Stripe' },
+  { provider: 'greenhouse', token: 'rubrik', companyName: 'Rubrik' },
+  { provider: 'greenhouse', token: 'mongodb', companyName: 'MongoDB' },
+  { provider: 'greenhouse', token: 'arcesiumllc', companyName: 'Arcesium' },
+  { provider: 'greenhouse', token: 'airbnb', companyName: 'Airbnb' },
+  { provider: 'greenhouse', token: 'figma', companyName: 'Figma' },
+  { provider: 'greenhouse', token: 'cloudflare', companyName: 'Cloudflare' },
+  { provider: 'greenhouse', token: 'datadog', companyName: 'Datadog' },
+  { provider: 'ashby', token: 'notion', companyName: 'Notion' },
+  { provider: 'ashby', token: 'ramp', companyName: 'Ramp' },
+  { provider: 'ashby', token: 'perplexity', companyName: 'Perplexity' },
+  { provider: 'greenhouse', token: 'enterpret', companyName: 'Enterpret' },
+  { provider: 'ashby', token: 'Commure', companyName: 'Commure' },
+  { provider: 'ashby', token: 'interview-kickstart', companyName: 'Interview Kickstart' },
+  { provider: 'greenhouse', token: 'groww', companyName: 'Groww' },
+  { provider: 'ashby', token: 'build-ai', companyName: 'Build AI' },
+  { provider: 'ashby', token: 'realmalliance', companyName: 'Realm' },
+  // Active India hubs & Global-Remote boards (monitored across waves for new openings)
+  { provider: 'greenhouse', token: 'okta', companyName: 'Okta' },
+  { provider: 'greenhouse', token: 'zscaler', companyName: 'Zscaler' },
+  { provider: 'lever', token: 'meesho', companyName: 'Meesho' },
+  { provider: 'greenhouse', token: 'inmobi', companyName: 'InMobi' },
+  { provider: 'greenhouse', token: 'gitlab', companyName: 'GitLab' },
+  { provider: 'greenhouse', token: 'razorpaysoftwareprivatelimited', companyName: 'Razorpay' },
+  { provider: 'greenhouse', token: 'twilio', companyName: 'Twilio' },
+  { provider: 'greenhouse', token: 'elastic', companyName: 'Elastic' },
+  { provider: 'ashby', token: 'aiprise', companyName: 'AiPrise' },
+  { provider: 'lever', token: 'cred', companyName: 'CRED' },
+  { provider: 'ashby', token: 'airwallex', companyName: 'Airwallex' },
+  { provider: 'ashby', token: 'atlan', companyName: 'Atlan' },
+  { provider: 'greenhouse', token: 'castaigroupinc', companyName: 'Cast AI' },
+  { provider: 'greenhouse', token: 'grafanalabs', companyName: 'Grafana Labs' },
+  { provider: 'greenhouse', token: 'canonical', companyName: 'Canonical' },
+  { provider: 'lever', token: 'spotify', companyName: 'Spotify' },
   { provider: 'ashby', token: 'posthog', companyName: 'PostHog' },
   { provider: 'ashby', token: 'supabase', companyName: 'Supabase' },
   { provider: 'ashby', token: 'replit', companyName: 'Replit' },
-  // Global remote-friendly & international relocation companies
-  { provider: 'greenhouse', token: 'gitlab', companyName: 'GitLab' },
   { provider: 'greenhouse', token: 'vercel', companyName: 'Vercel' },
-  { provider: 'greenhouse', token: 'cloudflare', companyName: 'Cloudflare' },
-  { provider: 'greenhouse', token: 'stripe', companyName: 'Stripe' },
-  { provider: 'greenhouse', token: 'mongodb', companyName: 'MongoDB' },
-  { provider: 'greenhouse', token: 'datadog', companyName: 'Datadog' },
-  { provider: 'greenhouse', token: 'grafanalabs', companyName: 'Grafana Labs' },
-  { provider: 'greenhouse', token: 'sentry', companyName: 'Sentry' },
-  { provider: 'greenhouse', token: 'remotecom', companyName: 'Remote' },
-  { provider: 'greenhouse', token: 'canonical', companyName: 'Canonical' },
-  { provider: 'greenhouse', token: 'elastic', companyName: 'Elastic' },
-  { provider: 'greenhouse', token: 'zscaler', companyName: 'Zscaler' },
-  { provider: 'greenhouse', token: 'okta', companyName: 'Okta' },
-  { provider: 'greenhouse', token: 'coinbase', companyName: 'Coinbase' },
   { provider: 'greenhouse', token: 'dropbox', companyName: 'Dropbox' },
-  { provider: 'greenhouse', token: 'figma', companyName: 'Figma' },
-  { provider: 'greenhouse', token: 'airbnb', companyName: 'Airbnb' },
-  { provider: 'ashby', token: 'notion', companyName: 'Notion' },
   { provider: 'ashby', token: 'linear', companyName: 'Linear' },
-  { provider: 'ashby', token: 'airwallex', companyName: 'Airwallex' },
-  { provider: 'ashby', token: 'perplexity', companyName: 'Perplexity' },
-  { provider: 'ashby', token: 'ramp', companyName: 'Ramp' },
   { provider: 'ashby', token: 'vanta', companyName: 'Vanta' },
-  { provider: 'lever', token: 'spotify', companyName: 'Spotify' },
-  { provider: 'lever', token: 'plaid', companyName: 'Plaid' },
 ];
+
+function prioritizeBoardJobs<T>(
+  items: T[],
+  getTitle: (item: T) => string,
+  getTimestampMs: (item: T) => number,
+): T[] {
+  const interns: T[] = [];
+  const others: T[] = [];
+  for (const item of items) {
+    if (/\b(?:intern|internship|co-?op|trainee|apprentice|student)\b/iu.test(getTitle(item))) {
+      interns.push(item);
+    } else {
+      others.push(item);
+    }
+  }
+  interns.sort((a, b) => getTimestampMs(b) - getTimestampMs(a));
+  others.sort((a, b) => getTimestampMs(b) - getTimestampMs(a));
+  // Keep 100% of internship postings + up to 150 newest non-intern postings
+  return [...interns, ...others.slice(0, 150)];
+}
 
 export async function fetchAshbyBoard(token: string, companyName: string): Promise<RawDiscoveredJob[]> {
   const payload = await fetchJson<{
@@ -540,10 +554,13 @@ export async function fetchAshbyBoard(token: string, companyName: string): Promi
     }>;
   }>(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(token)}?includeCompensation=true`);
 
-  return (payload?.jobs ?? [])
-    .filter((item) => item.isListed !== false && Boolean(item.title && (item.jobUrl || item.applyUrl)))
-    .slice(0, 120)
-    .map((item) => {
+  const listed = (payload?.jobs ?? [])
+    .filter((item) => item.isListed !== false && Boolean(item.title && (item.jobUrl || item.applyUrl)));
+  return prioritizeBoardJobs(
+    listed,
+    (item) => item.title,
+    (item) => (item.publishedAt ? Date.parse(item.publishedAt) || 0 : 0),
+  ).map((item) => {
       const locations = [item.location, ...(item.secondaryLocations ?? []).map((s) => s.location)].filter(Boolean);
       const comp = item.compensation?.summaryComponents?.[0];
       const salaryText = comp && (comp.minValue || comp.maxValue)
@@ -589,7 +606,11 @@ export async function fetchGreenhouseBoard(token: string, companyName: string): 
     }>;
   }>(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(token)}/jobs?content=true`);
 
-  return (payload?.jobs ?? []).slice(0, 120).map((item) => {
+  return prioritizeBoardJobs(
+    payload?.jobs ?? [],
+    (item) => item.title ?? '',
+    (item) => (item.updated_at ? Date.parse(item.updated_at) || 0 : 0),
+  ).map((item) => {
     const postedAt = item.updated_at ? new Date(item.updated_at) : null;
     return {
       sourceName: 'greenhouse',
@@ -620,7 +641,11 @@ export async function fetchLeverBoard(token: string, companyName: string): Promi
   }>>(`https://api.lever.co/v0/postings/${encodeURIComponent(token)}?mode=json`);
 
   if (!Array.isArray(payload)) return [];
-  return payload.slice(0, 120).map((item) => {
+  return prioritizeBoardJobs(
+    payload,
+    (item) => item.text ?? '',
+    (item) => (typeof item.createdAt === 'number' ? item.createdAt : 0),
+  ).map((item) => {
     const loc = [item.categories?.location, item.workplaceType].filter(Boolean).join(' · ');
     const postedAt = typeof item.createdAt === 'number' ? new Date(item.createdAt) : null;
     const commitment = item.categories?.commitment?.toLowerCase() ?? '';
@@ -644,6 +669,35 @@ export async function fetchLeverBoard(token: string, companyName: string): Promi
   });
 }
 
+export function buildFirecrawlJobQueries(options: {
+  roleTitles: string[];
+  internOnly: boolean;
+  includeNational: boolean;
+  includeInternational: boolean;
+  homeCountry: string | null;
+}): string[] {
+  const atsSites = '(site:boards.greenhouse.io OR site:job-boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com)';
+  const startupSites = '(site:wellfound.com/jobs OR site:workatastartup.com OR site:internshala.com OR site:cutshort.io)';
+  const ycAndTechSites = '(site:ycombinator.com/companies OR site:jobs.ashbyhq.com OR site:wellfound.com/jobs)';
+  const home = options.homeCountry || 'India';
+  const baseRoles = options.roleTitles.length > 0 ? options.roleTitles.slice(0, 6) : ['Software Engineering Intern'];
+
+  const queries: string[] = [];
+  for (const role of baseRoles) {
+    const internWord = options.internOnly && !/intern/iu.test(role) ? ' internship' : '';
+    if (options.includeNational) {
+      queries.push(`${startupSites} "${role}"${internWord} "${home}"`);
+      queries.push(`${atsSites} "${role}"${internWord} "${home}"`);
+      queries.push(`${ycAndTechSites} "${role}"${internWord} ("Remote - ${home}" OR "Bengaluru" OR "Mumbai" OR "Delhi" OR "${home}")`);
+    }
+    if (options.includeInternational) {
+      queries.push(`${atsSites} "${role}"${internWord} ("Remote Worldwide" OR "Work from anywhere" OR "APAC")`);
+      queries.push(`${atsSites} "${role}"${internWord} ("relocation support" OR "relocation assistance" OR "relocation package")`);
+    }
+  }
+  return Array.from(new Set(queries));
+}
+
 export async function fetchFirecrawlDiscoveryJobs(options: {
   apiKey: string;
   roleTitles: string[];
@@ -652,36 +706,28 @@ export async function fetchFirecrawlDiscoveryJobs(options: {
   includeInternational: boolean;
   homeCountry: string | null;
   creditBudget: number;
-}): Promise<{ jobs: RawDiscoveredJob[]; creditsUsed: number; error: string | null }> {
+  queryOffset?: number;
+}): Promise<{ jobs: RawDiscoveredJob[]; creditsUsed: number; queriesConsumed: number; error: string | null }> {
   if (!options.apiKey.trim() || options.creditBudget <= 0) {
-    return { jobs: [], creditsUsed: 0, error: null };
+    return { jobs: [], creditsUsed: 0, queriesConsumed: 0, error: null };
+  }
+
+  const allQueries = buildFirecrawlJobQueries(options);
+  const offset = Math.max(0, options.queryOffset ?? 0);
+  const maxQueries = Math.min(options.creditBudget, 10);
+  const batch = allQueries.slice(offset, offset + maxQueries);
+
+  if (batch.length === 0) {
+    return { jobs: [], creditsUsed: 0, queriesConsumed: 0, error: null };
   }
 
   const jobs: RawDiscoveredJob[] = [];
   const seenUrls = new Set<string>();
   let creditsUsed = 0;
+  let queriesConsumed = 0;
   let lastError: string | null = null;
 
-  const atsSites = '(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com)';
-  const startupSites = '(site:wellfound.com/jobs OR site:workatastartup.com OR site:internshala.com OR site:cutshort.io)';
-  const home = options.homeCountry || 'India';
-  const baseRoles = options.roleTitles.length > 0 ? options.roleTitles.slice(0, 5) : ['Software Engineering Intern'];
-
-  const queries: string[] = [];
-  for (const role of baseRoles) {
-    const internWord = options.internOnly && !/intern/iu.test(role) ? ' internship' : '';
-    if (options.includeNational) {
-      queries.push(`${startupSites} "${role}"${internWord} "${home}"`);
-      queries.push(`${atsSites} "${role}"${internWord} "${home}"`);
-    }
-    if (options.includeInternational) {
-      queries.push(`${atsSites} "${role}"${internWord} ("Remote Worldwide" OR "Work from anywhere" OR "APAC")`);
-      queries.push(`${atsSites} "${role}"${internWord} ("relocation support" OR "relocation assistance" OR "relocation package")`);
-    }
-  }
-
-  const maxQueries = Math.min(options.creditBudget, 10);
-  for (const query of queries.slice(0, maxQueries)) {
+  for (const query of batch) {
     if (creditsUsed >= options.creditBudget) break;
     const res = await firecrawlWebSearch({
       apiKey: options.apiKey,
@@ -690,6 +736,7 @@ export async function fetchFirecrawlDiscoveryJobs(options: {
       tbs: 'qdr:m',
     });
     creditsUsed += 1;
+    queriesConsumed += 1;
     if (!res.ok) {
       lastError = res.error;
       break;
@@ -714,7 +761,7 @@ export async function fetchFirecrawlDiscoveryJobs(options: {
         companyName = compParts[0] || companyName;
         if (compParts[1]) parsedLocation = compParts.slice(1).join(', ');
       }
-      const atsTokenMatch = cleanUrl.match(/(?:boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com)\/([^/?#]+)/iu);
+      const atsTokenMatch = cleanUrl.match(/(?:(?:job-)?boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com)\/([^/?#]+)/iu);
       if (atsTokenMatch?.[1] && (!parts[1] || /greenhouse|lever|ashby/iu.test(parts[1]))) {
         companyName = atsTokenMatch[1].replace(/[-_]+/gu, ' ').replace(/\b\w/gu, (c) => c.toUpperCase());
       }
@@ -732,5 +779,5 @@ export async function fetchFirecrawlDiscoveryJobs(options: {
       });
     }
   }
-  return { jobs, creditsUsed, error: lastError };
+  return { jobs, creditsUsed, queriesConsumed, error: lastError };
 }
