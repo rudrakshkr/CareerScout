@@ -156,12 +156,12 @@ function storagePath(storageRoot: string, storageKey: string): string {
 async function writePrivateFile(targetPath: string, data: Buffer): Promise<void> {
   const directory = resolve(targetPath, '..');
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  await chmod(directory, 0o700);
+  if (process.platform !== 'win32') await chmod(directory, 0o700);
   const temporaryPath = `${targetPath}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporaryPath, data, { flag: 'wx', mode: 0o600 });
     await rename(temporaryPath, targetPath);
-    await chmod(targetPath, 0o600);
+    if (process.platform !== 'win32') await chmod(targetPath, 0o600);
   } catch (error) {
     await unlink(temporaryPath).catch(() => undefined);
     throw error;

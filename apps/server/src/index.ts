@@ -17,11 +17,13 @@ const resumeStorageRoot = isAbsolute(configuredResumeStorageDir)
   ? configuredResumeStorageDir
   : resolve(repositoryRoot, configuredResumeStorageDir);
 mkdirSync(resumeStorageRoot, { recursive: true, mode: 0o700 });
-const resumeStoragePermissions = statSync(resumeStorageRoot).mode & 0o777;
-if ((resumeStoragePermissions & 0o077) !== 0) {
-  throw new Error(
-    `Resume storage directory must have owner-only permissions (0700). Run chmod 700 "${resumeStorageRoot}" and restart CareerScout.`,
-  );
+if (process.platform !== 'win32') {
+  const resumeStoragePermissions = statSync(resumeStorageRoot).mode & 0o777;
+  if ((resumeStoragePermissions & 0o077) !== 0) {
+    throw new Error(
+      `Resume storage directory must have owner-only permissions (0700). Run chmod 700 "${resumeStorageRoot}" and restart CareerScout.`,
+    );
+  }
 }
 const databasePath = configuredDatabasePath === ':memory:'
   ? ':memory:'

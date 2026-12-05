@@ -129,13 +129,13 @@ export async function saveUserRuntimeConfig(
   }
 
   await mkdir(DEFAULT_CONFIG_ROOT, { recursive: true, mode: 0o700 });
-  await chmod(DEFAULT_CONFIG_ROOT, 0o700);
+  if (process.platform !== 'win32') await chmod(DEFAULT_CONFIG_ROOT, 0o700);
   const target = configPathForUser(userId);
   const tmp = `${target}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmp, Buffer.from(JSON.stringify(merged, null, 2), 'utf8'), { flag: 'wx', mode: 0o600 });
     await rename(tmp, target);
-    await chmod(target, 0o600);
+    if (process.platform !== 'win32') await chmod(target, 0o600);
   } catch (err) {
     await unlink(tmp).catch(() => undefined);
     throw err;
