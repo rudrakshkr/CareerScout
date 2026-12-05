@@ -655,3 +655,83 @@ test('auto-detects LM Studio / OpenAI-compatible server (/v1/models & /v1/chat/c
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('accepts Work From Home / 100% Remote and Engineering/React Intern titles and deduplicates across sources', async () => {
+  const {
+    buildCoreJobDedupeKey,
+    canonicalizeJobUrl,
+    evaluateJobAgainstProfile,
+  } = await import('../apps/server/dist/discovery/matcher.js');
+
+  const profile = {
+    userId: 'u1',
+    displayName: 'Test Student',
+    email: 'test@example.com',
+    currentTitle: 'B.Tech CSE Student',
+    headline: 'Full-Stack Developer',
+    locationCity: 'Palampur',
+    locationCountry: 'India',
+    portfolioUrl: null,
+    githubUrl: null,
+    linkedinUrl: null,
+    skills: [
+      { name: 'React', category: 'frontend', isHighlighted: true },
+      { name: 'Node.js', category: 'backend', isHighlighted: true },
+      { name: 'TypeScript', category: 'programming_language', isHighlighted: true },
+    ],
+    projects: [],
+    education: [],
+    experience: [],
+    preferredRoles: [
+      { title: 'Full-Stack Developer Intern', category: 'full_stack', seniority: 'internship', priority: 0 },
+    ],
+    preferredLocations: [{ city: null, region: null, country: 'India', priority: 0 }],
+    preferences: {
+      minimumSalary: null,
+      maximumSalary: null,
+      salaryCurrency: 'INR',
+      salaryPeriod: 'monthly',
+      paidPreference: 'paid_preferred',
+      workArrangement: 'remote_only',
+      willingToRelocate: false,
+    },
+  };
+
+  const wfhIntern = evaluateJobAgainstProfile(
+    {
+      sourceName: 'himalayas',
+      sourceUrl: 'https://example.com/jobs/1?utm_source=test',
+      applyUrl: 'https://example.com/jobs/1?utm_source=test',
+      title: 'React Intern',
+      companyName: 'Acme Labs',
+      locationText: 'Work From Home',
+      description: 'Paid internship building React and TypeScript features.',
+    },
+    profile,
+  );
+  assert.equal(wfhIntern.accepted, true, wfhIntern.rejectionReason || 'Expected WFH React Intern to be accepted');
+  assert.equal(wfhIntern.countryScope, 'remote_global');
+
+  const engIntern = evaluateJobAgainstProfile(
+    {
+      sourceName: 'remoteok',
+      sourceUrl: 'https://example.com/jobs/2',
+      applyUrl: 'https://example.com/jobs/2',
+      title: 'Engineering Intern',
+      companyName: 'Beta Tech',
+      locationText: '100% Remote',
+      description: 'Work with Node.js and React on our web platform.',
+    },
+    profile,
+  );
+  assert.equal(engIntern.accepted, true, engIntern.rejectionReason || 'Expected 100% Remote Engineering Intern to be accepted');
+
+  assert.equal(
+    canonicalizeJobUrl('https://www.example.com/jobs/1/?utm_source=firecrawl&ref=abc#apply'),
+    canonicalizeJobUrl('https://example.com/jobs/1'),
+  );
+  assert.equal(
+    buildCoreJobDedupeKey('Acme Labs Pvt. Ltd.', 'Full-Stack Developer Intern (Remote - India)'),
+    buildCoreJobDedupeKey('Acme', 'Full-Stack Developer Intern - Bengaluru 2026'),
+  );
+});

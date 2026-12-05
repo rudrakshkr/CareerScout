@@ -27,14 +27,21 @@ import {
   fetchFirecrawlDiscoveryJobs,
   fetchGreenhouseBoard,
   fetchHackerNewsHiringJobs,
+  fetchHimalayasJobs,
   fetchJobicyJobs,
   fetchLeverBoard,
   fetchRemoteFirstJobs,
+  fetchRemoteOkJobs,
   fetchRemotiveJobs,
   fetchSimplifyInternships,
+  fetchTheMuseInternships,
+  fetchWeWorkRemotelyJobs,
+  fetchWorkingNomadsJobs,
   unwrapRedirectUrlSync,
 } from './connectors.js';
 import {
+  buildCoreJobDedupeKey,
+  canonicalizeJobUrl,
   evaluateJobAgainstProfile,
   normalizeCompanyName,
   userStrictlyTargetsInternships,
@@ -526,10 +533,35 @@ async function executeDiscoveryLoop(
     const allBoards = [...(config.customBoards ?? []), ...CURATED_ATS_BOARDS];
     const selectedBoards = config.mode === 'quick' ? allBoards.slice(0, 20) : allBoards;
 
-    // Reserve ~60% of total Firecrawl credits specifically for finding real people & company domains
+    // Allocate ~55% of Firecrawl credits to high-yield job search, reserving ~45% for real people lookup
     const totalFcJobAllowance = runtimeConfig.firecrawlApiKey && firecrawlCreditsLeft > 0
-      ? Math.max(1, Math.floor(firecrawlCreditsLeft * 0.4))
+      ? Math.max(1, Math.floor(firecrawlCreditsLeft * 0.55))
       : 0;
+
+    // Preload all existing/applied jobs to block cross-source duplicates and already-applied resurfaces
+    const existingJobsRows = db
+      .select({
+        fingerprint: jobOpportunities.fingerprint,
+        sourceUrl: jobOpportunities.sourceUrl,
+        applyUrl: jobOpportunities.applyUrl,
+        companyName: jobOpportunities.companyName,
+        title: jobOpportunities.title,
+      })
+      .from(jobOpportunities)
+      .where(eq(jobOpportunities.userId, userId))
+      .all();
+
+    const seenFingerprints = new Set<string>(existingJobsRows.map((r) => r.fingerprint));
+    const seenCanonicalUrls = new Set<string>();
+    const seenCoreKeys = new Set<string>();
+    for (const row of existingJobsRows) {
+      const u1 = canonicalizeJobUrl(row.sourceUrl);
+      const u2 = canonicalizeJobUrl(row.applyUrl);
+      if (u1) seenCanonicalUrls.add(u1);
+      if (u2) seenCanonicalUrls.add(u2);
+      const ck = buildCoreJobDedupeKey(row.companyName, row.title);
+      if (ck) seenCoreKeys.add(ck);
+    }
     let fcJobCreditsLeft = totalFcJobAllowance;
 
     pushLog(
@@ -544,6 +576,10 @@ async function executeDiscoveryLoop(
       wave += 1;
       const waveStartMatches = jobsMatched;
       const waveStartContacts = contactsFound;
+      const waveRejections = new Map<string, number>();
+      const bumpReject = (reason: string) => {
+        waveRejections.set(reason, (waveRejections.get(reason) ?? 0) + 1);
+      };
 
       if (wave > 1) {
         pushLog(
@@ -559,21 +595,26 @@ async function executeDiscoveryLoop(
         maxPerSource: number;
         run: () => Promise<RawDiscoveredJob[]>;
       }> = [
-        { label: 'RemoteFirstJobs API', maxPerSource: 20, run: () => fetchRemoteFirstJobs(internOnly) },
+        { label: 'Himalayas Remote API', maxPerSource: 25, run: () => fetchHimalayasJobs(internOnly) },
+        { label: 'Remote OK API', maxPerSource: 25, run: () => fetchRemoteOkJobs(internOnly) },
+        { label: 'We Work Remotely Feed', maxPerSource: 20, run: () => fetchWeWorkRemotelyJobs() },
+        { label: 'RemoteFirstJobs API', maxPerSource: 25, run: () => fetchRemoteFirstJobs(internOnly) },
         { label: 'Remotive API', maxPerSource: 20, run: () => fetchRemotiveJobs(searchTerms, internOnly) },
+        { label: 'Working Nomads API', maxPerSource: 20, run: () => fetchWorkingNomadsJobs() },
+        { label: 'The Muse Internships API', maxPerSource: 20, run: () => fetchTheMuseInternships() },
         { label: 'Hacker News Who Is Hiring', maxPerSource: 20, run: () => fetchHackerNewsHiringJobs() },
       ];
 
-      // Wave 1 gets up to 6 Firecrawl job queries; subsequent waves run 2 fresh queries each until fcJobCreditsLeft runs out
+      // Wave 1 gets up to 10 Firecrawl job queries; subsequent waves run 3 fresh queries each until fcJobCreditsLeft runs out
       const waveFcJobBudget =
         runtimeConfig.firecrawlApiKey && !firecrawlHaltedReason && fcJobCreditsLeft > 0 && firecrawlCreditsLeft > 0
-          ? Math.min(fcJobCreditsLeft, firecrawlCreditsLeft, wave === 1 ? (config.mode === 'overnight' ? 6 : 3) : 2)
+          ? Math.min(fcJobCreditsLeft, firecrawlCreditsLeft, wave === 1 ? (config.mode === 'overnight' ? 10 : 4) : 3)
           : 0;
 
       if (waveFcJobBudget > 0) {
         sourceTasks.push({
           label: `Firecrawl v2 Targeted ATS & Startup Search (Wave ${wave})`,
-          maxPerSource: 30,
+          maxPerSource: 60,
           run: async () => {
             const res = await fetchFirecrawlDiscoveryJobs({
               apiKey: runtimeConfig.firecrawlApiKey!,
@@ -648,16 +689,31 @@ async function executeDiscoveryLoop(
           jobsScanned += 1;
 
           const preview = evaluateJobAgainstProfile(rawJob, profile);
-          if (!preview.accepted) continue;
-          if (!config.includeNational && preview.countryScope === 'national') continue;
-          if (!config.includeInternational && preview.countryScope === 'international') continue;
+          if (!preview.accepted) {
+            bumpReject(preview.rejectionReason || 'filtered');
+            continue;
+          }
+          if (!config.includeNational && preview.countryScope === 'national') {
+            bumpReject('national_disabled');
+            continue;
+          }
+          if (!config.includeInternational && preview.countryScope === 'international') {
+            bumpReject('international_disabled');
+            continue;
+          }
 
-          const alreadySaved = db
-            .select({ id: jobOpportunities.id })
-            .from(jobOpportunities)
-            .where(and(eq(jobOpportunities.userId, userId), eq(jobOpportunities.fingerprint, preview.fingerprint)))
-            .get();
-          if (alreadySaved) continue;
+          const urlKey1 = canonicalizeJobUrl(rawJob.sourceUrl);
+          const urlKey2 = canonicalizeJobUrl(rawJob.applyUrl);
+          const coreKey = buildCoreJobDedupeKey(rawJob.companyName, rawJob.title);
+          if (
+            seenFingerprints.has(preview.fingerprint)
+            || (urlKey1 && seenCanonicalUrls.has(urlKey1))
+            || (urlKey2 && seenCanonicalUrls.has(urlKey2))
+            || (coreKey && seenCoreKeys.has(coreKey))
+          ) {
+            bumpReject('already_saved_or_applied');
+            continue;
+          }
 
           if (
             config.mode === 'overnight'
@@ -709,6 +765,10 @@ async function executeDiscoveryLoop(
           }
 
           if (result.accepted && result.isNew) {
+            seenFingerprints.add(preview.fingerprint);
+            if (urlKey1) seenCanonicalUrls.add(urlKey1);
+            if (urlKey2) seenCanonicalUrls.add(urlKey2);
+            if (coreKey) seenCoreKeys.add(coreKey);
             if (allowDeepPeople) {
               researchedCompanies.add(compKey);
               deepCompanyLookups += 1;
@@ -894,6 +954,15 @@ async function executeDiscoveryLoop(
 
       const waveNewMatches = jobsMatched - waveStartMatches;
       const waveNewContacts = contactsFound - waveStartContacts;
+
+      if (waveRejections.size > 0) {
+        const topReasons = Array.from(waveRejections.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+          .map(([reason, count]) => `${reason}: ${count}`)
+          .join(' | ');
+        pushLog('info', `[Wave ${wave}] Filter breakdown -> ${topReasons}`);
+      }
 
       if (config.mode !== 'overnight' || control.cancelled || jobsMatched >= config.maxJobsToSave) {
         break;

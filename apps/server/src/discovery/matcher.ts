@@ -10,10 +10,10 @@ import type {
 } from './types.js';
 
 const ROLE_SYNONYM_GROUPS: Array<{ keywords: RegExp; category: string }> = [
-  { keywords: /\b(?:full[\s-]?stack|mern|pern|mean)\b/iu, category: 'full_stack' },
-  { keywords: /\b(?:front[\s-]?end|ui\s+engineer|ui\s+developer|react\s+(?:dev|developer|engineer)|web\s+developer)\b/iu, category: 'frontend' },
-  { keywords: /\b(?:back[\s-]?end|api\s+engineer|node\.?js\s+(?:dev|developer|engineer)|server[\s-]?side)\b/iu, category: 'backend' },
-  { keywords: /\b(?:software\s+(?:engineer(?:ing)?|developer|development|dev)|swe\b|sde\b|application\s+developer|web\s+engineer|product\s+engineer(?:ing)?)\b/iu, category: 'software_engineering' },
+  { keywords: /\b(?:full[\s-]?stack|mern|pern|mean|web\s+application)\b/iu, category: 'full_stack' },
+  { keywords: /\b(?:front[\s-]?end|ui\s+(?:engineer|developer|intern)|(?:react|next\.?js|vue|angular|typescript|javascript)\s+(?:dev|developer|engineer|intern(?:ship)?)|web\s+(?:dev|developer|engineer))\b/iu, category: 'frontend' },
+  { keywords: /\b(?:back[\s-]?end|api\s+(?:engineer|developer|intern)|(?:node\.?js|express|python|fastapi|django|java|golang|go)\s+(?:dev|developer|engineer|intern(?:ship)?)|server[\s-]?side)\b/iu, category: 'backend' },
+  { keywords: /\b(?:software\s+(?:engineer(?:ing)?|developer|development|dev|intern(?:ship)?)|swe\b|sde\b|application\s+developer|web\s+engineer|product\s+engineer(?:ing)?|(?:engineering|technical|tech|developer|founding|coding|programming|systems?)\s+intern(?:ship)?|intern\s*[-–:,]\s*(?:software|engineering|web|tech|development))\b/iu, category: 'software_engineering' },
   { keywords: /\b(?:devops|sre|site\s+reliability|cloud\s+engineer|platform\s+engineer)\b/iu, category: 'devops' },
   { keywords: /\b(?:data\s+(?:scientist|engineer|analyst)|machine\s+learning|ml\s+engineer|ai\s+engineer)\b/iu, category: 'data' },
   { keywords: /\b(?:mobile\s+(?:developer|engineer)|ios\s+developer|android\s+developer|react\s+native|flutter)\b/iu, category: 'mobile' },
@@ -30,7 +30,7 @@ const US_STATE_ABBR = /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|L
 
 const FOREIGN_ONLY_REMOTE_PATTERN = /\b(?:remote\s*(?:in|only\s+in|-|–|\(|,)\s*(?:the\s+)?(?:u\.?s\.?a?\.?|united\s+states|canada|uk|u\.?k\.?|united\s+kingdom|europe|eu\b|emea|latam|north\s+america|germany|france|spain|netherlands|australia|singapore|japan|ireland|poland|brazil|mexico|switzerland|sweden)|(?:u\.?s\.?a?|canada|uk|eu|europe|emea|latam|north\s+america)\s+(?:only\s+)?remote|(?:u\.?s\.?a?|united\s+states|canada|uk|eu|europe|emea|latam|north\s+america)\s+(?:residents?|candidates?|only)\b|must\s+(?:reside|live|be\s+(?:based|located))\s+in\s+(?:the\s+)?(?:u\.?s\.?a?|united\s+states|canada|uk|united\s+kingdom|europe|eu\b|emea|north\s+america)|work\s+from\s+(?:anywhere\s+in\s+)?(?:the\s+)?(?:u\.?s\.?a?|united\s+states|canada|uk|eu|europe)\s+only)\b/iu;
 
-const INDIA_OR_GLOBAL_REMOTE_PATTERN = /\b(?:worldwide|global(?:ly)?|anywhere(?:\s+in\s+the\s+world)?|all\s+regions|apac|asia[\s-]?pacific|india)\b/iu;
+const INDIA_OR_GLOBAL_REMOTE_PATTERN = /\b(?:worldwide|global(?:ly)?|anywhere(?:\s+in\s+the\s+world)?|all\s+regions|apac|asia(?:[\s-]?pacific)?|india|ist\b|work\s+from\s+home|wfh)\b/iu;
 
 const NO_SPONSORSHIP_PATTERN = /\b(?:u\.?s\.?\s+citizenship\s+is\s+required|must\s+be\s+a\s+u\.?s\.?\s+citizen|does\s+not\s+offer\s+(?:visa\s+)?sponsorship|no\s+(?:visa\s+)?sponsorship|unable\s+to\s+sponsor|cannot\s+sponsor|will\s+not\s+sponsor|without\s+(?:the\s+need\s+for\s+)?(?:visa\s+)?sponsorship|not\s+eligible\s+for\s+(?:visa\s+)?sponsorship|security\s+clearance\s+required|itar\b|must\s+(?:already\s+)?have\s+(?:the\s+)?right\s+to\s+work)\b/iu;
 
@@ -71,6 +71,34 @@ export function buildJobFingerprint(job: RawDiscoveredJob): string {
 
   const payload = `${normCompany}|${normTitle}|${normLoc}`;
   return createHash('sha256').update(payload).digest('hex');
+}
+
+export function canonicalizeJobUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const dropParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'ref', 'source', 'gh_src', 'lever-source', 'ashby_jid'];
+    for (const param of dropParams) parsed.searchParams.delete(param);
+    parsed.hash = '';
+    const pathname = parsed.pathname.replace(/\/+$/u, '') || '/';
+    const qs = parsed.searchParams.toString();
+    return `${parsed.hostname.toLowerCase().replace(/^www\./u, '')}${pathname.toLowerCase()}${qs ? `?${qs}` : ''}`;
+  } catch {
+    return null;
+  }
+}
+
+export function buildCoreJobDedupeKey(companyName: string, title: string): string | null {
+  const normCompany = normalizeCompanyName(companyName);
+  const coreTitle = title
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\([^)]*(?:remote|wfh|hybrid|onsite|india|bengaluru|bangalore|mumbai|delhi|hyderabad|pune|worldwide|global|apac|202[5-9])[^)]*\)/gu, ' ')
+    .replace(/\b(?:202[5-9]|summer|winter|fall|spring|remote|wfh|work\s+from\s+home|india|bengaluru|bangalore|mumbai|delhi|ncr|noida|gurgaon|gurugram|hyderabad|pune|chennai)\b/gu, ' ')
+    .replace(/[^a-z0-9+#]+/gu, ' ')
+    .trim();
+  if (normCompany.length < 2 || coreTitle.length < 4) return null;
+  return `${normCompany}|${coreTitle}`;
 }
 
 export function detectWorkArrangement(
@@ -158,10 +186,11 @@ export function detectCountryScope(
     return 'international';
   }
 
-  // Truly global / APAC / Worldwide remote
+  // Truly global / APAC / Asia / generic WFH / 100% Remote
+  const genericRemoteLabel = /^(?:(?:100%|fully|completely|all)\s+)?(?:remote|work\s+from\s+home|wfh|distributed)(?:\s*[-–·,/]?\s*\(?(?:flexible|wfh|work\s+from\s+home|remote|worldwide|global|anywhere|apac|asia|ist)\)?)?$/iu;
   if (
-    /\b(?:worldwide|global(?:ly)?|anywhere|all\s+regions|remote\s*[-–·]\s*global|apac|asia[\s-]?pacific)\b/iu.test(loc)
-    || (/^remote(?:\s*\(?(?:flexible|wfh|work\s+from\s+home)\)?)?$/iu.test(loc) && !FOREIGN_ONLY_REMOTE_PATTERN.test(description.slice(0, 1400)))
+    /\b(?:worldwide|global(?:ly)?|anywhere|all\s+regions|remote\s*[-–·,]\s*(?:global|worldwide|anywhere|apac|asia)|apac|asia[\s-]?pacific)\b/iu.test(loc)
+    || (genericRemoteLabel.test(loc) && !FOREIGN_ONLY_REMOTE_PATTERN.test(description.slice(0, 1400)))
   ) {
     return 'remote_global';
   }
@@ -357,7 +386,8 @@ function matchTargetRole(
     const categoryHit = Boolean(targetCategory && jobCategory && (
       targetCategory === jobCategory
       || (targetCategory === 'software_engineering' && ['full_stack', 'frontend', 'backend'].includes(jobCategory))
-      || (['full_stack', 'frontend', 'backend'].includes(targetCategory) && jobCategory === 'software_engineering')
+      || (targetCategory === 'full_stack' && ['frontend', 'backend', 'software_engineering'].includes(jobCategory))
+      || (['frontend', 'backend'].includes(targetCategory) && jobCategory === 'software_engineering')
     ));
 
     const overlap = targetTokens.filter((t) => jobTokens.has(t));
@@ -558,7 +588,7 @@ export function evaluateJobAgainstProfile(job: RawDiscoveredJob, profile: UserPr
   }
 
   const finalScore = Math.max(10, Math.min(100, Math.round(score)));
-  const verificationStatus = ['greenhouse', 'lever', 'ashby', 'simplify_internships', 'remotive', 'remotefirstjobs', 'arbeitnow', 'jobicy'].includes(job.sourceName)
+  const verificationStatus = ['greenhouse', 'lever', 'ashby', 'simplify_internships', 'remotive', 'remotefirstjobs', 'arbeitnow', 'jobicy', 'himalayas', 'remoteok', 'weworkremotely', 'workingnomads', 'themuse'].includes(job.sourceName)
     ? 'verified_active'
     : 'discovered';
 
