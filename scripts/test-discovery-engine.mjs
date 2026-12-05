@@ -561,3 +561,97 @@ test('builds deduplicated multi-wave Firecrawl job queries and includes verified
   assert.ok(CURATED_ATS_BOARDS.some((b) => b.token === 'interview-kickstart'));
   assert.ok(CURATED_ATS_BOARDS.some((b) => b.token === 'enterpret'));
 });
+
+test('auto-detects LM Studio / OpenAI-compatible server (/v1/models & /v1/chat/completions) for text and JSON verification', async () => {
+  const http = await import('node:http');
+  const { inspectOllama, ollamaChatJson, ollamaChatText } = await import('../apps/server/dist/ai/ollama.js');
+
+  let receivedSchemaName = null;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/api/tags') {
+      res.writeHead(404);
+      res.end('Not found');
+      return;
+    }
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        data: [
+          { id: 'text-embedding-nomic-embed-text-v1.5', object: 'model' },
+          { id: 'qwen3.5-4b-instruct', object: 'model' },
+        ],
+      }));
+      return;
+    }
+    if (req.url === '/v1/chat/completions' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        const parsed = JSON.parse(body);
+        if (parsed.response_format?.type === 'json_schema') {
+          receivedSchemaName = parsed.response_format.json_schema?.name ?? null;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            choices: [{
+              message: {
+                content: '<think>verifying</think>{"currentlyWorksAtTarget": true, "isRelevantContact": true, "reason": "Current Engineering Manager at Acme"}',
+              },
+            }],
+          }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          choices: [{
+            message: {
+              content: '<think>drafting</think>Hi Priya, I saw the Software Engineer Intern opening at Acme and wanted to share my full-stack projects and resume.',
+            },
+          }],
+        }));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const status = await inspectOllama(baseUrl);
+    assert.equal(status.reachable, true);
+    assert.equal(status.provider, 'openai_compatible');
+    assert.deepEqual(status.models, ['qwen3.5-4b-instruct']);
+
+    const text = await ollamaChatText({
+      baseUrl,
+      model: null,
+      system: 'Write a short outreach note.',
+      user: 'Company: Acme',
+    });
+    assert.ok(text && text.includes('Hi Priya') && !text.includes('<think>'));
+
+    const json = await ollamaChatJson({
+      baseUrl,
+      model: 'qwen3.5-4b-instruct',
+      system: 'Verify employee.',
+      user: 'Priya at Acme',
+      schema: {
+        type: 'object',
+        properties: {
+          currentlyWorksAtTarget: { type: 'boolean' },
+          isRelevantContact: { type: 'boolean' },
+          reason: { type: 'string' },
+        },
+        required: ['currentlyWorksAtTarget', 'isRelevantContact', 'reason'],
+      },
+    });
+    assert.equal(receivedSchemaName, 'structured_response');
+    assert.equal(json.currentlyWorksAtTarget, true);
+    assert.equal(json.isRelevantContact, true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

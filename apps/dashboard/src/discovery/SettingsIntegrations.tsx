@@ -200,7 +200,7 @@ export default function SettingsIntegrations({ onChanged }: { onChanged?: () => 
           </div>
         </div>
 
-        {/* Local Ollama AI */}
+        {/* Local AI (Ollama / LM Studio) */}
         <div className="cs-card">
           <div className="cs-card-header">
             <div>
@@ -214,7 +214,7 @@ export default function SettingsIntegrations({ onChanged }: { onChanged?: () => 
           <div className="cs-card-body" style={{ display: 'grid', gap: 14 }}>
             <label className="cs-field">
               <span className="cs-label">Ollama Base URL</span>
-              <input className="cs-input cs-mono" value={ollamaUrl} onChange={(e) => setOllamaUrl(e.target.value)} placeholder="http://127.0.0.1:11434" />
+              <input className="cs-input cs-mono" value={ollamaUrl} onChange={(e) => setOllamaUrl(e.target.value)} placeholder="http://127.0.0.1:11434 (Ollama) or http://127.0.0.1:1234 (LM Studio)" />
             </label>
 
             <label className="cs-field">
@@ -228,7 +228,7 @@ export default function SettingsIntegrations({ onChanged }: { onChanged?: () => 
                 <input className="cs-input cs-mono" value={ollamaModel} onChange={(e) => setOllamaModel(e.target.value)} placeholder="e.g. qwen3.5:4b" />
               )}
               {!state?.ollama.reachable && (
-                <span className="cs-hint">Start Ollama locally (`ollama pull qwen3.5:4b`), then click Detect local models.</span>
+                <span className="cs-hint">Start Ollama (`http://127.0.0.1:11434`) or LM Studio Local Server (`http://127.0.0.1:1234`), then click Detect local models.</span>
               )}
             </label>
 

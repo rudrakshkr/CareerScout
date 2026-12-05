@@ -51,6 +51,7 @@ export interface IntegrationsState {
     baseUrl: string;
     models: string[];
     error: string | null;
+    provider?: 'ollama' | 'openai_compatible' | null;
   };
 }
 

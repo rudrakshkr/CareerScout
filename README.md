@@ -133,3 +133,13 @@ Open **Research runner** from the sidebar:
 - **Ollama shows offline in Settings:** Make sure Ollama is running (`ollama ps` or `sudo systemctl start ollama` on Linux) and reachable at `http://127.0.0.1:11434`.
 - **Slow local AI responses on CPU:** `qwen3.5:4b` runs on CPU with `think: false` and a 4096-token context window, taking ~15–60 seconds per cover letter or draft on a typical laptop. This is normal for local CPU inference.
 - **No real people found for a small startup:** Make sure your Firecrawl API key is saved in **Settings** and has remaining credits. Clicking **Find real people** displays exact lookup diagnostics (resolved domain, LinkedIn hits scanned/rejected, GitHub members, or Firecrawl credit warnings).
+
+---
+
+### Using LM Studio Instead of Ollama
+
+CareerScout automatically detects **LM Studio** (and other OpenAI-compatible local servers like `llama-server` or Jan):
+
+1. Open **LM Studio**, download and load a model (e.g., `Qwen3.5-4B`), and start the **Local Server** on the **Developer** tab (default: `http://127.0.0.1:1234`).
+2. In CareerScout, go to **Settings → Local AI (Ollama / LM Studio)**.
+3. Set the Server URL to `http://127.0.0.1:1234`, click **Detect local models**, select your loaded model, and save.
